@@ -1,4 +1,4 @@
-import {create,restore,act,choices,repairScene,move,onLeave,budget,highlights} from './engine.mjs'
+import {create,restore,act,choices,eventText,repairScene,move,onLeave,budget,highlights} from './engine.mjs'
 import {questions,years,fields,defaults,chapterEnds} from './data/profile.mjs'
 import {events,price} from './data/events.mjs'
 import {text,echo,yearLine,selfNote,fastStory,relations,paths,fastAges} from './data/story.mjs'
@@ -48,7 +48,7 @@ const heading=(tag,name)=>`<div class="tag">${tag}</div><h1>${name}</h1>`
 const button=(name,action='next',disabled=false)=>`<button class="primary" data-do="${action}" ${disabled?'disabled':''}>${name}${icon('arrow')}</button>`
 const link=(name,action)=>`<button class="link" data-do="${action}">${name}</button>`
 const next=(name='翻到下一页',disabled=false)=>`<footer>${button(name,'next',disabled)}</footer>`
-const option=(label,i,why='')=>`<button class="option" data-do="choose" data-i="${i}" ${why?'disabled':''}><i>${'ABCD'[i]}</i><span>${t(label)}${why?`<small>${why}</small>`:''}</span></button>`
+const option=(label,i,why='')=>`<button class="option" data-do="choose" data-i="${i}" ${why?'disabled':''}><i>${'ABCDEF'[i]}</i><span>${t(label)}${why?`<small>${why}</small>`:''}</span></button>`
 const stamp=()=>s.phase==='quiz'?'生活小事':s.phase==='birth'?'初次见面':s.age>=18&&s.phase!=='fast'?'离家那天':age(s.age)
 function home(){
   return `<header><span class="series">${icon('book')} 成长手记</span>${musicButton()}</header>
@@ -93,7 +93,7 @@ function plan(){
 }
 function story(){
   const e=events[s.event],extra=echo(s)
-  return `${heading(s.event==='visit'||['castle','time','after'].includes(s.event)?'同学来家里玩':s.index===years[s.age+1][3].length-1&&chapterEnds.includes(s.age)?'章末抉择':'日常片段',e.title)}<div class="prose">${paragraph(e.text)}</div>
+  return `${heading(s.event==='visit'||['castle','time','after'].includes(s.event)?'同学来家里玩':s.index===years[s.age+1][3].length-1&&chapterEnds.includes(s.age)?'章末抉择':'日常片段',e.title)}<div class="prose">${paragraph(eventText(s))}</div>
     ${extra?`<aside>${t(extra)}</aside>`:''}${s.event==='work'?'<aside>辞职会少领三个月工资，宝宝出生这一年也将暂停工作。</aside>':''}${s.event==='house'?`<aside>置换首付 ${money(price(s))} · 不含后续月供</aside>`:''}
     <div class="options">${choices(s).map((o,i)=>option(o.label,i,o.disabled)).join('')}</div>`
 }

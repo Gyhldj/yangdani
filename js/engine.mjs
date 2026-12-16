@@ -105,9 +105,41 @@ function lockReason(s,o){
     face:p.face>61||s.energy<22, quiet:p.anxiety>55&&s.energy<46}
   return blocked[o.lock]?locks[o.lock]:''
 }
+// 通用条件：job(职业名)/city/home/partner/elders 为“属于数组”，cashMin 为可用存款下限，sex 为 "男"/"女"。
+// 多个键同时满足才算匹配；没有 when 视为匹配。addons、选项、事件池共用。
+export function match(s,when){
+  if(!when)return true
+  const p=s.profile,has=(list,v)=>[].concat(list).includes(v)
+  return Object.entries(when).every(([k,v])=>{
+    switch(k){
+      case 'job':return has(v,jobs[p.job].name)
+      case 'city':case 'home':case 'partner':case 'elders':return has(v,p[k])
+      case 'cashMin':return projectedCash(s)>=v
+      case 'sex':return s.sex===v
+      default:throw Error('未知条件 '+k)
+    }
+  })
+}
+// 正文 = 事件正文 + 满足条件的 addons（依次拼接）。
+export function eventText(s){
+  const e=events[s.event]
+  return e.text+(e.addons??[]).filter(a=>match(s,a.when)).map(a=>a.text).join('')
+}
+// 不满足 when 的选项直接隐藏，所以 choose 的 index 对应的是过滤后的列表。
 export function choices(s){
-  return events[s.event].options.filter(o=>!o.faceOnly||s.parent.face>60)
+  return events[s.event].options.filter(o=>(!o.faceOnly||s.parent.face>60)&&match(s,o.when))
     .map(o=>({...o,disabled:lockReason(s,o)}))
+}
+// 每年抽 1 个池事件（位置见 advanceEvent），按年龄和 when 加权抽 1 个池事件；不重复。抽签结果记进存档（poolAge/poolUsed）。
+function drawPool(s){
+  s.poolUsed??=[]
+  const list=Object.entries(events).filter(([id,e])=>e.pool&&!s.poolUsed.includes(id)
+    &&s.age>=e.pool.ages[0]&&s.age<=e.pool.ages[1]&&match(s,e.when)&&events[id].options.some(o=>match(s,o.when)))
+  if(!list.length)return null
+  let hit=roll(s)*list.reduce((a,[,e])=>a+e.pool.weight,0)
+  const [id]=list.find(([,e])=>(hit-=e.pool.weight)<0)??list.at(-1)
+  s.poolUsed.push(id)
+  return id
 }
 export function repairScene(s){
   const {event,lock,labels}=s.fix||{}
@@ -141,10 +173,27 @@ function choose(s,index){
   s.follow=o.next||chain[s.event]||null
   s.phase='result'
 }
+// 池事件每年最多一个。章末年插在最后一个固定事件之前（章末抉择仍是本章最后一幕）；其他年份放在最后。
+// 抽签在打开池事件时才发生，结果记进存档；池事件不占 s.index，读档后接着走原来的固定事件。
 function advanceEvent(s){
-  const id=s.follow||years[s.age+1][3][++s.index]
-  if(id)openEvent(s,id)
-  else {s.cash=projectedCash(s);s.phase='review'}
+  const list=years[s.age+1][3]
+  let id=s.follow
+  if(!id){
+    const next=s.index+1
+    if(next<list.length&&chapterEnds.includes(s.age)&&next===list.length-1&&s.poolAge!==s.age){
+      s.poolAge=s.age
+      const pool=drawPool(s)
+      if(pool)return openEvent(s,pool)
+    }
+    if(next<list.length){s.index=next;id=list[next]}
+  }
+  if(id)return openEvent(s,id)
+  if(s.poolAge!==s.age){
+    s.poolAge=s.age
+    const pool=drawPool(s)
+    if(pool)return openEvent(s,pool)
+  }
+  s.cash=projectedCash(s);s.phase='review'
 }
 export function highlights(s){
   const from=[-1,0,1,3][chapterEnds.indexOf(s.age)]

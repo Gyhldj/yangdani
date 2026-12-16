@@ -2,7 +2,8 @@
 const scene = (title,text,...options)=>({title,text,options})
 const pick = (label,result,effect,memory,extra={})=>({label,result,effect,memory,...extra})
 export const lostWage = s=>Math.round(s.profile.income*s.plan[1])
-export const events = {
+import {extra} from './events_extra.mjs'
+export const baseEvents = {
   sound: scene('两颗心跳','检查室里像开进来一列小火车。医生指着屏幕说：“这不是你的心跳，是宝宝的。”你摸到了口袋里的手机。',
     pick('录一段，发给家里人','语音只有九秒，家族群里整整齐齐排了十一朵玫瑰。',{self:2},['温暖','第一次听见心跳，我想让全家都听听。','你说我还没出生，就会开小火车了。'],{flag:'train'}),
     pick('录下自己打招呼的声音','你对着手机说了两遍“你好”，郑重得像在接一个工作电话。',{energy:2},['温暖','我怕以后忘了当时有多紧张。','小时候睡不着，你就放那句带着笑的“你好”。'],{flag:'hello'}),
@@ -83,6 +84,20 @@ export const events = {
     pick('换学区房，凑首付','搬家那天，{ta}抱着一盆葱在空客厅里转：“它睡哪儿？”',{stress:2,learn:3,habit:2,self:-6},['期待','咬咬牙，想给孩子多一个选择。','新家没有地方种葱。后来它住进了我的铅笔筒。'],{flag:'school',cost:s=>price(s),need:'cash',high:{worth:2},low:{stress:2}}),
     pick('不搬了，就近上学','你们计了时。从家门到校门，一共八分钟，算上看猫，二十一分钟。',{joy:3,health:2,close:1},['温暖','能每天多睡一会儿也不错。','上学路上有三只猫，两只愿意让我摸。'],{flag:'local'}))
 }
+// 增补/覆盖：同 id 整个事件覆盖。选项里 base:N 表示继承原第 N 项的 cost/need（函数写不进 JSON），
+// keep:N 表示原样保留原第 N 项。
+export function merge(base,more){
+  const out={...base}
+  for(const [id,e] of Object.entries(more)){
+    const old=base[id]?.options??[]
+    out[id]={...e,options:e.options.map(o=>o.keep!=null?old[o.keep]
+      :o.base!=null?(({base:n,...r})=>({...r,cost:typeof old[n].cost==='function'?old[n].cost:r.cost??old[n].cost,need:old[n].need??r.need}))(o):o)}
+  }
+  return out
+}
+export const events = merge(baseEvents,extra)
+// 供测试注入额外事件（原地修改 events）。
+export const mergeExtra = more=>Object.assign(events,merge(events,more))
 export const price = s=>[520000,320000,180000,100000,60000][s.profile.city]
 export const chain = {visit:'castle',castle:'time'}
 export const repair = [
