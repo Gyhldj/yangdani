@@ -13,7 +13,7 @@
 //   2. 找到：该 JSON 选项加 base:N，引擎合并时用原第 N 项的 cost/need 覆盖（JSON 里写的 cost 对函数项无效）；
 //   3. 找不到：在原位置插入 keep:N，引擎原样保留原选项，不被覆盖。
 import {readdirSync,readFileSync,writeFileSync,statSync,existsSync} from 'node:fs'
-import {join,dirname,resolve} from 'node:path'
+import {join,dirname,resolve,basename} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {baseEvents} from '../js/data/events.mjs'
 
@@ -75,19 +75,27 @@ export function convertEvent(e,warn=console.warn){
   out.options=options
   return out
 }
+// 池事件按所在批次目录（b1、b2…）加后缀，如 pool_exhibit -> pool_exhibit_b1，避免不同批次同名互相覆盖。
+// 不在 bN 目录里的文件（如测试 fixtures）保持原 id。任何 id 重复都直接抛错。
+export const batchOf=file=>/^b\d+$/.test(basename(dirname(file)))?basename(dirname(file)):null
 export function build(inputs,warn=console.warn){
-  const extra={}
+  const extra={},from={}
   for(const file of listFiles(inputs)){
+    let e,out
     try{
-      const e=JSON.parse(readFileSync(file,'utf8'))
-      if(extra[e.id])warn(`${file} 重复的 id ${e.id}，后者覆盖前者`)
-      extra[e.id]=convertEvent(e,m=>warn(`${file}: ${m}`))
-    }catch(err){warn(`跳过 ${file}：${err.message}`)}
+      e=JSON.parse(readFileSync(file,'utf8'))
+      out=convertEvent(e,m=>warn(`${file}: ${m}`))
+    }catch(err){warn(`跳过 ${file}：${err.message}`);continue}
+    const batch=batchOf(file),id=out.pool&&batch?`${e.id}_${batch}`:e.id
+    if(extra[id])throw Error(`重复的 id ${id}：${from[id]} 与 ${file}`)
+    extra[id]=out;from[id]=file
   }
   return extra
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  const args=process.argv.slice(2),extra=build(args.length?args:[defaultDir])
+  const args=process.argv.slice(2)
+  let extra
+  try{extra=build(args.length?args:[defaultDir])}catch(err){console.error('导入失败：'+err.message);process.exit(1)}
   const out=join(root,'../js/data/events_extra.mjs')
   writeFileSync(out,`// 由 tools/import_content.mjs 生成，不要手改。\nexport const extra = ${JSON.stringify(extra,null,2)}\n`)
   const ids=Object.keys(extra),pools=ids.filter(id=>extra[id].pool)

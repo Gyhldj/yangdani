@@ -44,7 +44,7 @@ for(let j=0;j<3;j++){
         repairs++
         for(const label of fix.labels)assert(visible.includes(label),label)
       }
-      if(phase==='event'&&state().index===0&&state().age===-1){
+      if(phase==='event'&&event==='sound'){
         const g=state();assert.equal(g.cash,g.book.opening)
         assert(main.innerHTML.includes(`存款 ¥${g.cash.toLocaleString('zh-CN')}`))
       }

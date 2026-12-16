@@ -130,7 +130,7 @@ export function choices(s){
   return events[s.event].options.filter(o=>(!o.faceOnly||s.parent.face>60)&&match(s,o.when))
     .map(o=>({...o,disabled:lockReason(s,o)}))
 }
-// 每年固定事件之后，按年龄和 when 加权抽 1 个池事件；不重复。抽签结果记进存档（poolAge/poolUsed）。
+// 每年抽 1 个池事件（位置见 advanceEvent），按年龄和 when 加权抽 1 个池事件；不重复。抽签结果记进存档（poolAge/poolUsed）。
 function drawPool(s){
   s.poolUsed??=[]
   const list=Object.entries(events).filter(([id,e])=>e.pool&&!s.poolUsed.includes(id)
@@ -173,8 +173,20 @@ function choose(s,index){
   s.follow=o.next||chain[s.event]||null
   s.phase='result'
 }
+// 池事件每年最多一个。章末年插在最后一个固定事件之前（章末抉择仍是本章最后一幕）；其他年份放在最后。
+// 抽签在打开池事件时才发生，结果记进存档；池事件不占 s.index，读档后接着走原来的固定事件。
 function advanceEvent(s){
-  const id=s.follow||years[s.age+1][3][++s.index]
+  const list=years[s.age+1][3]
+  let id=s.follow
+  if(!id){
+    const next=s.index+1
+    if(next<list.length&&chapterEnds.includes(s.age)&&next===list.length-1&&s.poolAge!==s.age){
+      s.poolAge=s.age
+      const pool=drawPool(s)
+      if(pool)return openEvent(s,pool)
+    }
+    if(next<list.length){s.index=next;id=list[next]}
+  }
   if(id)return openEvent(s,id)
   if(s.poolAge!==s.age){
     s.poolAge=s.age
