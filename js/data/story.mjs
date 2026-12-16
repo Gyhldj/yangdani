@@ -1,7 +1,8 @@
 import {friends} from './profile.mjs'
+import {people,singleElder} from './people.mjs'
 export function text(s,line){
   const [friend,kid,kid2,who] = friends[s.friend]
-  const words = {ta:s.sex==='女'?'她':'他',friend,kid,kid2,who,short:friend.slice(1)}
+  const words = {...people,elder:s.profile.partner===3?singleElder:people.elder,ta:s.sex==='女'?'她':'他',friend,kid,kid2,who,short:friend.slice(1)}
   return line.replace(/\{(\w+)\}/g,(_,k)=>words[k])
 }
 export function echo(s){

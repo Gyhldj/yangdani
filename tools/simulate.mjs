@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import {create,act,choices,move,onLeave,highlights,apply,repairScene,restore} from '../js/engine.mjs'
+import {create,act,choices,move,onLeave,highlights,apply,repairScene,restore,match,eventText} from '../js/engine.mjs'
+import {build,convertEvent} from './import_content.mjs'
+import {baseEvents,merge,mergeExtra} from '../js/data/events.mjs'
+import {jobs} from '../js/data/profile.mjs'
 import {defaults,fields,questions} from '../js/data/profile.mjs'
 import {relations,paths,fastStory,text,echo} from '../js/data/story.mjs'
 import {events,locks,repair,repairByLock,lostWage} from '../js/data/events.mjs'
@@ -68,7 +71,8 @@ assert.deepEqual([s.c.safe,s.c.rule,s.c.stress],[54,49.5,40])
 // 定向回归，选项按数据表顺序，从零开始。
 function visit(trust,anxiety=50,energy=80){
   const game=create(defaults,42)
-  Object.assign(game,{age:5,phase:'event',event:'visit',index:1,sex:'女',temper:{sensitive:50},energy,book:{extras:[],extra:0}})
+  // poolAge:5 表示今年的池事件已抽过，定向回归不受池事件干扰
+  Object.assign(game,{age:5,poolAge:5,phase:'event',event:'visit',index:1,sex:'女',temper:{sensitive:50},energy,book:{extras:[],extra:0}})
   game.parent.anxiety=anxiety;game.c.trust=trust
   return game
 }
@@ -118,3 +122,99 @@ for(const event of Object.values(events)){
   for(const option of event.options)assert(text(warm,option.label).length<=15,option.label)
 }
 console.log('定向回归通过：倍率、气质、信任双路径、拒客跳转、失控补救、城堡留饭、事件字数')
+
+// ---- 内容扩展：转换脚本、addons、条件选项、事件池 ----
+// 1. 转换规则：函数型 cost/need 由原选项继承，匹配不上则整项保留。
+const warns=[]
+const house=convertEvent({id:'house',title:'t',text:'x',options:[
+  {label:'换学区房',result:'r',effect:{},memory:['a','b','c'],extra:{flag:'school',cost:1}},
+  {label:'不搬了',result:'r',effect:{},memory:['a','b','c'],extra:{flag:'local'}}]},m=>warns.push(m))
+assert.equal(house.options[0].base,0);assert.equal(house.options[1].base,undefined)
+assert.equal(house.options[0].cost,undefined,'函数型 cost 不用 JSON 里的值')
+const merged=merge(baseEvents,{house}).house
+assert.equal(merged.options[0].cost,baseEvents.house.options[0].cost);assert.equal(merged.options[0].need,'cash')
+assert.equal(merged.options[0].flag,'school')
+const stub=convertEvent({id:'work',title:'t',text:'x',options:[{label:'随便',result:'r',effect:{},memory:['a','b','c'],extra:{flag:'other'}}]},m=>warns.push(m))
+assert.deepEqual(stub.options[0],{keep:0})
+assert.equal(merge(baseEvents,{work:stub}).work.options[0],baseEvents.work.options[0])
+assert.deepEqual(build(['/nonexistent-dir']),{})
+const fxDir=new URL('./fixtures/',import.meta.url).pathname
+const fx=build([fxDir],m=>warns.push(m))
+assert.deepEqual(warns,[]);assert.deepEqual(Object.keys(fx).sort(),['night','pool_cafe'])
+assert.equal(fx.night.options.length,5);assert.equal(fx.night.options[0].lock,'soft');assert.equal(fx.night.options[3].when.partner[0],0)
+const original=events.night;mergeExtra(fx)
+assert.equal(events.night.options.length,5)
+
+// 2. match 的各个条件
+const ms=create({...defaults,partner:3,job:1},1);ms.sex='女'
+assert(match(ms,undefined)&&match(ms,{job:['医生']})&&!match(ms,{job:['公务员']})&&!match(ms,{partner:[0,1,2]}))
+assert(match(ms,{cashMin:ms.cash})&&!match(ms,{cashMin:ms.cash+1})&&match(ms,{sex:'女'})&&!match(ms,{sex:'男'}))
+assert.throws(()=>match(ms,{foo:1}),/未知条件/)
+assert(text(ms,'{elder}').includes('你妈')&&text({...ms,profile:{...ms.profile,partner:0}},'{partner}{elder}{coworker}{bestie}')==='陈默婆婆许姐小敏')
+
+// 3. 整局随机跑：单亲不出现伴侣内容，条件选项按条件显示，池事件按年龄、读档不重抽
+const drawn={}
+for(let run=0;run<400;run++){
+  const p={...defaults,income:5000+random(15000),savings:random(65)}
+  for(const k in fields)p[k]=random(fields[k][1].length)
+  let g=create(p,random(2**32)),steps=0,poolSeen=[]
+  const pt=p.partner,doctor=jobs[p.job].name==='医生'
+  while(g.phase!=='share'){
+    assert(++steps<140)
+    let i
+    if(g.phase==='quiz')i=random(questions[g.quiz][1].length)
+    if(g.phase==='plan'){
+      for(let k=0;k<3;k++)while(g.plan[k]>0)move(g,k,-1)
+      for(let n=0;n<6;n++)move(g,sample([0,1,2].filter(k=>!(k===1&&onLeave(g))&&g.plan[k]<5)),1)
+    }
+    if(g.phase==='event'){
+      const opts=choices(g),shown=[eventText(g),...opts.map(o=>o.label)].map(l=>text(g,l)).join('|')
+      assert(!shown.includes('undefined')&&!/\{\w+\}/.test(shown),shown)
+      if(pt===3)assert(!shown.includes('陈默'),shown)
+      assert(opts.every(o=>match(g,o.when)))
+      if(g.event==='night'){
+        assert.equal(opts.length,3+(pt===0)+doctor)
+        assert.equal(shown.includes('换班'),pt===0);assert.equal(shown.includes('科室'),doctor)
+        assert.equal(shown.includes('陈默的呼噜'),pt!==3);assert.equal(shown.includes('白大褂'),doctor)
+      }
+      if(events[g.event].pool){
+        poolSeen.push(g.age);assert.equal(g.event,'pool_cafe');assert(g.poolUsed.includes('pool_cafe'))
+        assert.equal(opts.length,3+(pt===0))
+        const c=restore(JSON.parse(JSON.stringify(g)))
+        assert.deepEqual(choices(c).map(o=>o.label),opts.map(o=>o.label));assert.equal(eventText(c),eventText(g))
+      }
+      i=sample(opts.map((o,k)=>k).filter(k=>!opts[k].disabled))
+      // 下标对应过滤后的列表：选中的 label 就是列表里的那一项
+      const label=text(g,opts[i].label);act(g,i);assert.equal(g.selected,label)
+      if(pt===3)assert(!g.result.includes('陈默'),g.result)
+      continue
+    }
+    if(g.phase==='result'&&g.age>=2&&g.age<=3){
+      // 读档不重抽：结果页复制一份，两边各走一步，下一个事件必须一致
+      const c=restore(JSON.parse(JSON.stringify(g))),a=JSON.parse(JSON.stringify(g));act(a,0);act(c,0)
+      assert.equal(a.event,c.event);assert.equal(a.phase,c.phase);assert.deepEqual(a.poolUsed,c.poolUsed);assert.equal(a.seed,c.seed)
+    }
+    if(g.phase==='repair')i=random(2)
+    act(g,i)
+    if(g.phase==='chapter')g=JSON.parse(JSON.stringify(g))
+  }
+  assert.equal(poolSeen.length,1,'池事件每局恰抽 1 次（不重复）');assert([2,3].includes(poolSeen[0]))
+  count(drawn,poolSeen[0])
+}
+// 唯一的池事件，ages [2,3]：进入窗口的第一年必抽到，之后不重复
+assert.deepEqual(drawn,{2:400})
+// 年龄之外不抽：把 ages 改成 [5,5] 再跑一局
+mergeExtra({pool_cafe:{...fx.pool_cafe,pool:{ages:[5,5],weight:3}}})
+{
+  const g=create({...defaults},7),seenAges=[]
+  while(g.phase!=='share'){
+    if(g.phase==='plan'){for(let k=0;k<3;k++)while(g.plan[k]>0)move(g,k,-1);for(let n=0;n<6;n++)move(g,n%2*2,1);act(g)}
+    else if(g.phase==='event'){
+      if(g.event==='pool_cafe')seenAges.push(g.age)
+      act(g,choices(g).findIndex(o=>!o.disabled))
+    }else act(g,0)
+  }
+  assert.deepEqual(seenAges,[5])
+}
+mergeExtra({pool_cafe:fx.pool_cafe,night:original})
+console.log(`内容扩展通过：转换规则、addons、条件选项（单亲无陈默）、池事件抽到年龄 ${JSON.stringify(drawn)}、读档不重抽`)
